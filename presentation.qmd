@@ -1,0 +1,128 @@
+---
+title: "LSTM model development made easy"
+author: "Aldo Tapia"
+format:
+  revealjs:
+    logo: assets/has.png
+    footer: "LSTM | Aldo Tapia"
+    css: assets/styles.css
+    theme: sky
+    transition: fade
+    slide-number: true
+---
+
+## Introductory pitch
+
+<div class="gif-row">
+  <img src="assets/quarto.png" style="width:40%; margin-right:2%;">
+  <img src="assets/shiny.png" style="width:20%; margin-right:2%;">
+  <img src="assets/wololo.gif" class="fragment" style="width:20%;">
+</div>
+
+## Steps to train a ML model
+
+::: incremental
+- Data collection & preprocessing
+- Feature engineering
+- Model building & hyperparameter tuning
+- Model training & evaluation
+- *Deployment & monitoring - if it's a production model*
+- Documentation & reporting
+:::
+
+## What framework to use?
+
+As a newcomer to NNs, you have two main options:
+
+![](assets/meme.png)
+
+
+## Why Keras?
+
+::: incremental
+- High-level API, easy to use and learn.
+- Integration with TensorFlow ecosystem for scalability and deployment, also compatibility with other libraries like `torch` as backend.
+- Good for prototyping and production.
+- **Easy to code!**, great for newcomers.
+- Hyperparameter tuning made easy with `keras-tuner`.
+:::
+
+## `keras` example:
+
+Keras (1 LSTM layer, Dense head):
+
+```python
+from tensorflow import keras
+
+model = keras.Sequential([
+    keras.layers.Input(shape=(None, 10)),
+    keras.layers.LSTM(64),
+    keras.layers.Dense(32, activation="relu"),
+    keras.layers.Dense(1),
+])
+model.compile(optimizer="adam", loss="mse")
+model.fit(train_x, train_y, batch_size=32, epochs=20, validation_data=(val_x, val_y))
+```
+
+## Why PyTorch?
+
+::: incremental
+- More control and flexibility for custom architectures.
+- Dynamic computation graph for easier debugging.
+- Strong community support, especially in research.
+- Better for complex models and research.
+:::
+
+## `torch` example:
+
+Torch (same idea, fewer lines):
+
+```python
+import torch
+import torch.nn as nn
+
+class FlowNet(nn.Module):
+    def __init__(self, input_size, lstm_units=64, dense_units=32):
+        super().__init__()
+        self.lstm = nn.LSTM(input_size=input_size, hidden_size=lstm_units, batch_first=True)
+        self.head = nn.Sequential(
+            nn.ReLU(),
+            nn.Linear(lstm_units, dense_units),
+            nn.ReLU(),
+            nn.Linear(dense_units, 1),
+        )
+
+    def forward(self, x):
+        lstm_out, _ = self.lstm(x)      # x: (batch, seq_len, input_size)
+        last = lstm_out[:, -1, :]       # take last timestep
+        return self.head(last)          # output: (batch, 1)
+
+model = FlowNet(input_size=10)
+optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+loss_fn = nn.MSELoss()
+
+for epoch in range(20):
+    model.train()
+    optimizer.zero_grad()
+    preds = model(train_x)              # train_x: (batch, seq_len, input_size)
+    loss = loss_fn(preds.squeeze(), train_y)
+    loss.backward()
+    optimizer.step()
+```
+
+
+
+
+
+
+## Where to start?
+
+:::incremental
+- For this, I introduce you an end-to-end example project for calibrating an LSTM model for streamflow prediction using `keras`, `shiny`, and `quarto`:
+
+- ![](assets/logo_mfl.png){width="700"}
+
+- For running the project, fork/clone it from [https://github.com/aldotapia/LSTM_demo](https://github.com/aldotapia/LSTM_demo)
+
+- For running the project, just: `shiny run app.py` 
+:::

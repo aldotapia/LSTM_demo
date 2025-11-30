@@ -1,0 +1,631 @@
+---
+title: "LSTM Streamflow Report"
+subtitle: "End-to-end run summary"
+author: "Aldo Tapia"
+date: "2025-12-01"
+format:
+  pdf:
+    toc: true
+    number-sections: false
+    geometry: margin=2cm
+    include-in-header: assets/preamble.tex
+    include-before-body: assets/titlepage.tex
+params:
+  base_features_mask: "1111000"
+  base_features_list: ["dayl(s)", "prcp(mm/day)", "srad(W/m2)", "swe(mm)", "tmax(C)", "tmin(C)", "vp(Pa)"]
+  base_features_csv: "dayl(s),prcp(mm/day),srad(W/m2),swe(mm),tmax(C),tmin(C),vp(Pa)"
+  seed: 42
+jupyter:
+  kernelspec:
+    name: lstm
+    display_name: Python 3
+    language: python
+fontsize: 11pt
+---
+
+\vspace*{\fill}
+
+## Document description
+
+This document summarizes the results of an end-to-end experiment using an LSTM model for streamflow prediction. **This is a toy-model example and should not be used for real-world applications without further validation and testing.**.
+
+We all know that streamflow modeling is a complex task that requires careful consideration of various factors, including data quality, model selection, and evaluation metrics. The purpose of this report is to provide a basic overview of the modeling process and results.
+
+Also, based on ongoing research, we should never train an LSTM model for a single basin only. Instead, we should train on multiple basins to improve generalization and robustness. This is just a simple example for demonstration purposes using only one basin.
+
+The idea is to showcase part of the workflow involved in building and evaluating an LSTM model for streamflow prediction using Python and Keras.
+
+\newpage
+
+# Experiment summary
+
+```{python}
+#| tags: [parameters]
+#| echo: false
+#| message: false
+#| warning: false
+import pandas as pd
+import numpy as np
+import random
+import keras
+import tensorflow as tf
+from src.et import get_priestley_taylor_pet, get_esa
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+import joblib
+from src.metrics import nse, kge
+import matplotlib.pyplot as plt
+
+pd.options.mode.chained_assignment = None  # default='warn'
+
+input_path = "data/06191500_lump_cida_forcing_leap.txt"
+target_path = "data/06191500_streamflow_qc.txt"
+
+
+seed = 42
+# Parameters for the experiment (overridden by Quarto execute params)
+exp_name = 'test' # any alphanumeric name
+feature_names = ["dayl(s)", "prcp(mm/day)", "srad(W/m2)", "swe(mm)", "tmax(C)", "tmin(C)", "vp(Pa)"]
+base_features_mask = "1110111"
+# Feature engineering options
+pet = True # boolean to include PET calculation
+rh = True # boolean to include RH calculation
+# Data normalization options
+norm = True # boolean to include normalization
+norm_technique = 'standard'  # choose between 'standard' or 'minmax'
+# Data split options
+train_ratio = 0.8 # proportion of data for training, normally between 0.7 and 0.9
+validation_split = 0.2 # proportion of training data for validation, normally between 0.1 and 0.3
+# Model building options
+lstm_units = 44 # number of LSTM units
+lstm_activation = 'relu' # activation units, either 'tanh' or 'relu'
+lstm_dropout = 0.0 # dropout rate between 0 and 1
+dense_units = 36 # number of dense units
+dense_units_2 = 8 # number of dense units in second layer
+# Model training options
+seq_len = 180 # days of sequence length used for modeling streamflow
+batch_size = 8 # batch size for model training
+lr = 0.0027697368277876354 # learning rate for Adam optimizer
+epochs = 40 # number of epochs for model training
+# loss function and metrics
+loss_fn = 'mse'  # loss functions, either 'mse' or 'mae'
+metrics = 'mae'  # choose between 'mae' or 'mse'
+# Regularization options
+patience_early_stopping = 8 # patience for early stopping, if you don't want it, set to a high number like epochs
+patience_reduce_lr = 3 # patience for reducing learning rate, if you don't want it, set to a high number like epochs
+factor_reduce_lr = 0.5 # factor to reduce learning rate
+
+# Base features selection
+vars = ['dayl(s)', 'prcp(mm/day)', 'srad(W/m2)', 'swe(mm)', 'tmax(C)', 'tmin(C)', 'vp(Pa)']
+
+selected_features = []
+for i, char in enumerate(base_features_mask):
+    if char == '1':
+        selected_features.append(vars[i])
+
+```
+
+Experiment name: `{python} exp_name`
+
+
+## Gather data and feaure engineering
+
+When building machine learning models, the choice of input features is crucial. A common mistake is to include all available features without considering their relevance or contribution to the model's performance. This can lead to overfitting, increased computational cost, and reduced interpretability. Also, certain features may be redundant or highly correlated, although Machine Learning models can handle correlated features better than traditional statistical models.
+
+Perhaps, we have a set of variables that can be transformed or derived to create new features that better capture the underlying patterns in the data. For example, calculating potential evapotranspiration (PET) from temperature and radiation data using the Priestley-Taylor method - with the available variables in CAMELS datasets - 
+, or deriving relative humidity (RH) from vapor pressure and temperature. This feature engineering step can enhance the model's ability to learn relevant relationships.
+
+For this experiment, we selected the following base features: `{python} ', '.join(selected_features)`. Additionally, `{python} 'including' if pet else 'not including'` PET calculation and `{python} 'including' if rh else 'not including'` RH calculation as additional features.
+
+## Data normalization
+
+Data normalization is a common preprocessing step in machine learning that involves scaling input features to a standard range or distribution. This helps improve the convergence and stability of the training process, especially for models like LSTMs that are sensitive to the scale of input data.
+
+For other ML models, like Random Forests or Gradient Boosting Machines, normalization is generally not required, as these models are based on decision trees that are invariant to monotonic transformations of the input features.
+
+On the other hand, Neural Networks, including LSTMs, benefit from normalization because they rely on gradient-based optimization algorithms that can be sensitive to the scale of input features. If variables are not normalized, features with larger scales can dominate the learning process, leading to suboptimal performance.
+
+Imagine you have two input features: temperature (ranging from 0 to 100 degrees) and precipitation (ranging from 0 to 0.5 m). If these features are not normalized, the model may prioritize learning patterns related to temperature due to its larger scale, potentially neglecting important information from precipitation, which we know is the main driver of streamflow.
+
+There are many normalization techniques available. The two most common are Min-Max Scaling and Standard Scaling (Z-score normalization).
+
+Min-Max scaling uses the formula:
+
+$$X_{scaled} = \frac{X - X_{min}}{X_{max} - X_{min}}$$
+
+Where:  
+- $X$ is the original feature value.  
+- $X_{min}$ and $X_{max}$ are the minimum and maximum values of the feature in the training data.  
+- $X_{scaled}$ is the normalized feature value, which will be in the range [0, 1].  
+
+Standard Scaling uses the formula:
+
+$$X_{scaled} = \frac{X - \mu}{\sigma}$$
+
+Where:   
+- $X$ is the original feature value.   
+- $\mu$ is the mean of the feature in the training data.  
+- $\sigma$ is the standard deviation of the feature in the training data.    
+- $X_{scaled}$ is the normalized feature value, which will have a mean of 0 and a standard deviation of 1.   
+
+In this experiment, we selected `{python} 'Min-Max Scaling' if norm_technique == 'minmax' else 'Standard Scaling'` for data normalization and `{python} 'applying' if norm else 'not applying'` normalization to the input features.
+
+
+```{python}
+#| echo: false
+#| message: false
+#| warning: false
+
+class DataGenerator(keras.utils.Sequence):
+    def __init__(self, data, feature_cols, target_col, sequence_length=30, batch_size=32, shuffle=True, date_index=False):
+        self.data = data
+        self.feature_cols = feature_cols
+        self.target_col = target_col
+        self.sequence_length = sequence_length
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.indexes = np.arange(len(self.data) - self.sequence_length)
+        self.on_epoch_end()
+        self.date_index = date_index
+
+    def __len__(self):
+        return int(np.floor(len(self.indexes) / self.batch_size))
+
+    def __getitem__(self, index):
+        batch_indexes = self.indexes[index*self.batch_size:(index+1)*self.batch_size]
+        if self.date_index:
+            X, y, dates = self.__data_generation(batch_indexes)
+            return X, y, dates
+        else:
+            X, y = self.__data_generation(batch_indexes)
+            return X, y
+
+    def on_epoch_end(self):
+        if self.shuffle:
+            np.random.shuffle(self.indexes)
+
+    def __data_generation(self, batch_indexes):
+        X = np.empty((self.batch_size, self.sequence_length, len(self.feature_cols)))
+        y = np.empty((self.batch_size, 1))
+        dates = np.empty((self.batch_size,), dtype='datetime64[ns]')
+
+        for i, idx in enumerate(batch_indexes):
+            X[i] = self.data[self.feature_cols].iloc[idx:idx+self.sequence_length].values
+            y[i] = self.data[self.target_col].iloc[idx+self.sequence_length]
+
+            if self.date_index:
+                dates[i] = self.data.index[idx+self.sequence_length]
+
+        if self.date_index:
+            return X, np.log10(y + 1e-6), dates
+        return X, np.log10(y + 1e-6)
+```
+
+```{python}
+#| eval: true
+#| echo: false
+#| message: false
+#| warning: false
+
+# Seed handling for reproducibility
+np.random.seed(seed)
+random.seed(seed)
+tf.random.set_seed(seed)
+
+if isinstance(metrics, str):
+    metrics = [metrics]
+
+input_df = pd.read_csv(input_path, skiprows=3, delim_whitespace=True)
+others = pd.read_table(input_path, skiprows=0, delim_whitespace=True, nrows=3, header=None)
+lat = others.to_dict()[0][0]
+elev = others.to_dict()[0][1]
+area = others.to_dict()[0][2]
+target_df = pd.read_csv(target_path, skiprows=3, delim_whitespace=True, header=None)
+
+input_df.columns = ['year', 'month', 'day', 'Hr', 'dayl(s)', 'prcp(mm/day)', 'srad(W/m2)', 'swe(mm)', 'tmax(C)', 'tmin(C)', 'vp(Pa)']
+target_df.columns = ['gauge_id','year', 'month', 'day', 'discharge(cfs)', 'quality']
+input_df['date'] = pd.to_datetime(input_df[['year', 'month', 'day']])
+target_df['date'] = pd.to_datetime(target_df[['year', 'month', 'day']])
+input_df['julian_day'] = input_df['date'].dt.dayofyear
+
+target_df['discharge(cfs)'] = target_df['discharge(cfs)'].apply(lambda x: x if x >= 0 else np.nan)
+
+if pet:
+    input_df['pet(mm)'] = get_priestley_taylor_pet(
+        t_max=input_df['tmax(C)'].values,
+        t_min=input_df['tmin(C)'].values,
+        r_s=input_df['srad(W/m2)'],
+        dayl=input_df['dayl(s)'].values,
+        j=input_df['julian_day'].values,
+        lat=lat,
+        elev=elev,
+    ).values
+
+if rh:
+    esa = get_esa((input_df['tmax(C)'].values + input_df['tmin(C)'].values) / 2)
+    input_df['rh(%)'] = ((input_df['vp(Pa)'] / 1000) / esa) * 100
+    input_df['rh(%)'] = input_df['rh(%)'].clip(0, 100)
+
+target_df['discharge(mm)'] = target_df['discharge(cfs)'] * 0.0283168 * 3600 * 24 * 1000 / (area)
+
+df = pd.merge(input_df, target_df[['date', 'discharge(mm)']], on='date', how='inner')
+df = df.dropna()
+
+if pet and "pet(mm)" not in selected_features:
+    selected_features.append('pet(mm)')
+if rh and "rh(%)" not in selected_features:
+    selected_features.append('rh(%)')
+
+df = df.loc[:, selected_features + ['date','discharge(mm)']]
+
+df = df.set_index('date')
+
+train_size = int(len(df) * train_ratio)
+train_df = df.iloc[:train_size]
+test_df = df.iloc[train_size:]
+
+test_df.to_csv(f'out/{exp_name}_test.csv')
+train_df.to_csv(f'out/{exp_name}_train.csv')
+
+feature_cols = list(selected_features)
+
+train_df2 = train_df.copy()
+
+if norm:
+    if norm_technique == 'minmax':
+        scaler = MinMaxScaler()
+    elif norm_technique == 'standard':
+        scaler = StandardScaler()
+    else:
+        raise ValueError("norm_technique must be either 'minmax' or 'standard'")
+
+    train_df[selected_features] = scaler.fit_transform(train_df[selected_features])
+    test_df[selected_features] = scaler.transform(test_df[selected_features])
+    train_df.to_csv(f'out/{exp_name}_train_norm.csv')
+    test_df.to_csv(f'out/{exp_name}_test_norm.csv')
+
+    joblib.dump(scaler, f'out/{exp_name}_scaler.joblib')
+
+val_df = train_df.sample(frac=validation_split, random_state=42)
+train_df = train_df.drop(val_df.index)
+
+train_generator = DataGenerator(
+    train_df,
+    feature_cols=selected_features,
+    target_col='discharge(mm)',
+    sequence_length=seq_len,
+    batch_size=batch_size,
+)
+val_generator = DataGenerator(
+    val_df,
+    feature_cols=selected_features,
+    target_col='discharge(mm)',
+    sequence_length=seq_len,
+    batch_size=batch_size,
+    shuffle=False,
+)
+
+model = keras.Sequential(
+    [
+        keras.layers.InputLayer(shape=(seq_len, len(selected_features))),
+        keras.layers.LSTM(lstm_units, activation=lstm_activation, dropout=lstm_dropout),
+    ]
+)
+
+model.add(keras.layers.Dense(dense_units, activation='relu'))
+if dense_units_2 and dense_units_2 > 0:
+    model.add(keras.layers.Dense(dense_units_2, activation='relu'))
+model.add(keras.layers.Dense(1, activation='linear'))
+
+model.compile(optimizer=keras.optimizers.Adam(learning_rate=lr, clipnorm=1.5), loss=loss_fn, metrics=metrics)
+
+callbacks = [
+    keras.callbacks.EarlyStopping(monitor='val_loss', patience=patience_early_stopping, restore_best_weights=True),
+    keras.callbacks.ModelCheckpoint(f'out/{exp_name}_best_model.h5', save_best_only=True, monitor='val_loss'),
+    keras.callbacks.ReduceLROnPlateau(monitor='val_loss', factor=factor_reduce_lr, patience=patience_reduce_lr),
+]
+
+```
+
+## Splitting and distribution of data
+
+When training a Neural Network model, we will need to split the data on the following way:
+
+- Training set: used to train the model.
+- Validation set: used to tune hyperparameters and monitor model performance during training. This is also know as Development set.
+- Test set: used to evaluate the final model performance on unseen data.
+
+Since we are training on a time series dataset, we need to ensure that the temporal order of the data is preserved. Therefore, we will split the data chronologically, using the earliest portion for training, the next portion for validation, and the latest portion for testing. You can follow a different order, or a different approach, like k-fold cross-validation, but this is a simple approach for demonstration purposes.
+
+Then, the data splits chosen for this experiment are as follows:
+
+- Training ratio: `{python} train_ratio`
+- Validation split ratio: `{python} validation_split` (of training data)
+- Training data: from `{python} train_df.index.min().date().strftime("%Y-%m-%d")` to `{python} train_df.index.max().date().strftime("%Y-%m-%d")`
+- Validation data: from `{python} val_df.index.min().date().strftime("%Y-%m-%d")` to `{python} val_df.index.max().date().strftime("%Y-%m-%d")`
+- Test data: from `{python} test_df.index.min().date().strftime("%Y-%m-%d")` to `{python} test_df.index.max().date().strftime("%Y-%m-%d")`
+
+It is important to understand the distribution of input features before training a machine learning model. Features with skewed distributions or outliers can negatively impact model performance. One way to visualize feature distributions is through histograms, which show the frequency of different values for each feature.
+
+The following histograms show the distributions of the input variables used by the model prior to any scaling. Use them to spot skewness or outliers that could influence learning.
+
+```{python}
+#| fig-width: 8
+#| fig-height: 6
+#| fig-align: center
+#| echo: false
+#| message: false
+#| warning: false
+features_for_hist = list(selected_features)
+if len(features_for_hist) == 0:
+    fig, ax = plt.subplots()
+    ax.text(0.5, 0.5, "No features selected", ha="center", va="center")
+    ax.axis("off")
+else:
+    ncols = 3
+    nrows = int(np.ceil(len(features_for_hist) / ncols))
+    fig, axes = plt.subplots(nrows=nrows, ncols=ncols, figsize=(10, 6))
+    axes = axes.flatten()
+    for i, col in enumerate(features_for_hist):
+        if col in train_df2.columns:
+            axes[i].hist(train_df2[col], bins=30, color="#4C72B0", alpha=0.8)
+            axes[i].set_title(col)
+            axes[i].set_xlabel(col)
+            axes[i].set_ylabel("Frequency")
+        else:
+            axes[i].axis("off")
+    for ax in axes[len(features_for_hist):]:
+        ax.axis("off")
+    fig.tight_layout()
+```
+
+For a single basin, you can train the model to predict streamflow in Cubic Feet per Second (cfs) or Cubic Meters per Second (cms). However, to standardize the target variable across basins of different sizes, it is common to express streamflow as depth over the catchment area, typically in millimeters (mm). This allows for better comparison and generalization across basins. The transformation from cfs to mm is done using the formula:
+
+$$Q_{mm} = \frac{Q_{cfs} \times 0.0283168 \times 3600 \times 24 \times 1000}{A}$$
+
+Where:   
+- $Q_{mm}$ is the discharge in millimeters (mm).   
+- $Q_{cfs}$ is the discharge in cubic feet per second (cfs).   
+- $A$ is the catchment area in square meters (m²).   
+
+The other values are conversion factors to convert cfs to cubic meters per day and then to mm over the catchment area.
+
+The target variable (streamflow) often exhibits a highly skewed distribution, with many low flow values and fewer high flow events. This can pose challenges for modeling, as the model may struggle to accurately predict extreme values. The following histogram shows the distribution of the target variable (discharge in mm) in the training dataset.
+
+```{python}
+#| fig-width: 7
+#| fig-height: 3
+#| fig-align: center
+#| echo: false
+#| message: false
+#| warning: false
+#| eval: true
+plt.figure(figsize=(7,3))
+plt.hist(train_df['discharge(mm)'], bins=30, color="#55A868", alpha=0.85)
+plt.xlabel("Discharge (mm)")
+plt.ylabel("Frequency")
+plt.title("Target distribution (streamflow)")
+plt.tight_layout()
+```
+
+A good way to reduce skewness in the target variable is to apply a logarithmic transformation. This can help stabilize variance and improve model performance. The following histogram shows the distribution of the log-transformed target variable in the training dataset.
+
+So, before training we transform the target variables with:
+
+$$y_{transformed} = log_{10}(y + 1\times10^{-6})$$
+
+Where:     
+- $y$ is the original discharge value (mm).   
+- $y_{transformed}$ is the log-transformed discharge value.   
+
+And after training, we reverse the transformation with:
+
+$$y = 10^{y_{transformed}} - 1\times10^{-6}$$
+
+Where:   
+- $y$ is the original discharge value (mm).   
+- $y_{transformed}$ is the log-transformed discharge value.  
+
+The following histogram shows the distribution of the log-transformed target variable (discharge in mm) in the training dataset.
+
+```{python}
+#| fig-width: 7
+#| fig-height: 3
+#| fig-align: center
+#| echo: false
+#| message: false
+#| warning: false
+#| eval: true
+plt.figure(figsize=(7,3))
+plt.hist(np.log10(train_df['discharge(mm)'] + 1e-6), bins=30, color="#55A868", alpha=0.85)
+plt.xlabel("Log10 Discharge (mm)")
+plt.ylabel("Frequency")
+plt.title("Target distribution (streamflow)")
+plt.tight_layout()
+```
+
+## Building and training the LSTM model
+
+The LSTM cell is a type of recurrent neural network (RNN) architecture that is particularly well-suited for modeling sequential data, such as time series. LSTMs are designed to capture long-term dependencies in the data by using a gating mechanism that regulates the flow of information through the network. The gates in an LSTM cell include the input gate, forget gate, and output gate, which control how much information is retained or discarded at each time step.
+
+The LSTM works digesting each time step of the input sequence, updating its internal state based on the current input and the previous hidden state. There is a short-term memory (the hidden state) and a long-term memory (the cell state) that allow the LSTM to remember information over long sequences. Every time step, the cell outputs a hidden state that can be used for predictions or further processing. You can stack multiple LSTM layers, passing the output of one layer as input to the next, allowing the model to learn more complex patterns in the data.
+
+After the LSTM layers, we typically add one or more Dense (fully connected) layers to process the output from the LSTM and produce the final prediction. The Dense layers can help capture non-linear relationships in the data and refine the model's output.
+
+The model this report is based on has the following architecture:    
+- Input layer: shape = (`{python} seq_len`, `{python} len(selected_features)`).  
+- LSTM layer: units = `{python} lstm_units`, activation = `{python} lstm_activation`, dropout = `{python} lstm_dropout`.  
+- Dense layer 1: units = `{python} dense_units`, activation = `relu`.  
+- Dense layer 2 (optional): units = `{python} dense_units_2`, activation = `relu` (added only if > 0).  
+- Output layer: units = 1, activation = linear.   
+
+The input shape corresponds to the sequence length (number of time steps) and the number of input features. The output layer has a single unit, as we are predicting a single continuous value (streamflow).
+
+After we define the model architecture, we compile the model specifying the optimizer, loss function, and evaluation metrics. In this case, we are using the Adam optimizer with a learning rate of `{python} lr`, `{python} loss_fn` as the loss function, and `{python} metrics` as the evaluation metric.
+
+The data is fed into the model using data generators that create batches of sequences for training and validation. For both datasets, the data is randomly shuffled to improve generalization. The batch size is set to `{python} batch_size`, and the sequence length is `{python} seq_len` days. The batch size refers to the number of samples processed before the model's internal parameters are updated (weights). A smaller batch size can lead to more frequent updates and potentially better generalization, but it may also increase training time. The goal of the Data Generator is to take a databse and cut it into smaller sequences of a fixed length (sequence length) that can be fed into the LSTM model in a randomized manner. A model without a Data Generator would require the entire dataset to be loaded into memory, which is not feasible for large datasets. 
+
+The model is trained for `{python} epochs` epochs. Each epoch represents one complete pass through the entire training dataset in batches updating the model weights. For each epoch, the model is updated $\frac{N}{B}$ times, where $N$ is the number of training samples and $B$ is the batch size. Then, the model is evaluated on the validation dataset at the end of each epoch to monitor its performance on unseen data.
+
+The validation loss has one specific purpose: to monitor the model's performance on unseen data during training. It helps to detect overfitting, which occurs when the model learns the training data too well, including its noise and outliers, leading to poor generalization to new data. By tracking the validation loss, we can identify when the model starts to overfit and take corrective actions, such as early stopping or adjusting hyperparameters.
+
+To prevent overfitting, or to save the best model during training, we can incorporate callbacks, which are special functions that are executed at specific points during the training process. In this experiment, we are using the following callbacks:   
+- Early Stopping: monitors the validation loss and stops training if it does not improve for `{python} patience_early_stopping` consecutive epochs, restoring the best weights.   
+- Model Checkpoint: saves the model weights to a file (`{python} f'out/{exp_name}_best_model.h5'`) whenever the validation loss improves.   
+- Reduce Learning Rate on Plateau: reduces the learning rate by a factor of `{python} factor_reduce_lr` if the validation loss does not improve for `{python} patience_reduce_lr` consecutive epochs. This helps the model converge better by allowing it to make smaller updates when it reaches a plateau in performance.   
+
+```{python}
+#| eval: true
+#| echo: false
+#| message: false
+#| warning: false
+
+history = model.fit(train_generator, epochs=epochs, callbacks=callbacks, validation_data=val_generator, verbose=0)
+
+test_generator = DataGenerator(
+    test_df,
+    feature_cols=selected_features,
+    target_col='discharge(mm)',
+    sequence_length=seq_len,
+    batch_size=batch_size,
+    shuffle=False,
+    date_index=True,
+)
+
+predictions = []
+true_values = []
+dates = []
+
+for X_batch, y_batch, dates_batch in test_generator:
+    true_values.extend(y_batch.flatten())
+    dates.extend(dates_batch)
+    batch_predictions = model.predict(X_batch, verbose=0)
+    predictions.extend(batch_predictions.flatten())
+
+true_values = np.array(true_values)
+predictions = np.array(predictions)
+true_values = 10**true_values - 1e-6
+predictions = 10**predictions - 1e-6
+```
+
+One important aspect to monitor during training is the loss curves for both the training and validation datasets. These curves provide insights into how well the model is learning and whether it is overfitting or underfitting the data.
+
+```{python}
+#| fig-width: 7
+#| fig-height: 3
+#| fig-align: center
+#| echo: false
+#| message: false
+#| warning: false
+#| eval: true
+train_loss = history.history.get("loss", [])
+val_loss = history.history.get("val_loss", [])
+epochs_range = range(1, len(train_loss) + 1)
+
+plt.figure(figsize=(7,3))
+plt.plot(epochs_range, train_loss, label="Train loss", color="#4C72B0")
+plt.plot(epochs_range, val_loss, label="Validation loss", color="#DD8452")
+plt.xlabel("Epoch")
+plt.ylabel("Loss")
+plt.title("Training and validation loss")
+plt.legend()
+plt.grid(alpha=0.3)
+plt.tight_layout()
+```
+
+## Observed vs simulated streamflow
+
+After training the LSTM model, we can evaluate its performance by comparing the observed streamflow values with the simulated (predicted) values on the test dataset. This comparison helps us understand how well the model is able to capture the underlying patterns in the data and make accurate predictions.
+
+The following plot shows the time series of observed and simulated streamflow values over the test period.
+
+```{python}
+#| fig-width: 8
+#| fig-height: 3.5
+#| fig-align: center
+#| echo: false
+#| message: false
+#| warning: false
+#| eval: true
+
+plt.figure(figsize=(8,3.5))
+plt.scatter(dates, true_values, label="Observed", color="black", s=10, alpha=0.4)
+plt.plot(dates, predictions, label="Simulated", color="red", linestyle="--", linewidth=1.5)
+plt.xlabel("Date")
+plt.ylabel("Discharge (mm)")
+plt.title("Observed vs simulated streamflow")
+plt.legend()
+plt.grid(alpha=0.3)
+plt.tight_layout()
+```
+
+Also, it is useful to visualize the relationship between observed and simulated values using scatter plots and Q-Q plots. These plots help us assess the model's performance across the entire range of streamflow values.
+
+```{python}
+#| fig-width: 8
+#| fig-height: 3.5
+#| fig-align: center
+#| echo: false
+#| message: false
+#| warning: false
+#| eval: true
+
+fig, axes = plt.subplots(1, 2, figsize=(10,3.5))
+
+# Scatter
+axes[0].scatter(true_values, predictions, alpha=0.6, color="#4C72B0", edgecolors="none")
+axes[0].plot([true_values.min(), true_values.max()], [true_values.min(), true_values.max()], color="gray", linestyle="--", linewidth=1)
+axes[0].set_xlabel("Observed discharge (mm)")
+axes[0].set_ylabel("Simulated discharge (mm)")
+axes[0].set_title("Observed vs simulated")
+
+# Q-Q plot
+qs = np.linspace(0.01, 0.99, 60)
+obs_q = np.quantile(true_values, qs)
+sim_q = np.quantile(predictions, qs)
+axes[1].scatter(obs_q, sim_q, alpha=0.7, color="#DD8452", edgecolors="none")
+axes[1].plot([obs_q.min(), obs_q.max()], [obs_q.min(), obs_q.max()], color="gray", linestyle="--", linewidth=1)
+axes[1].set_xlabel("Observed quantiles (mm)")
+axes[1].set_ylabel("Simulated quantiles (mm)")
+axes[1].set_title("Q-Q plot")
+
+plt.tight_layout()
+```
+
+## Performance metrics
+
+```{python}
+#| echo: false
+#| eval: true
+
+nse_val = nse(true_values, predictions)
+kge_val, alpha, beta, corr = kge(true_values, predictions)
+```
+
+The performance of a model can be evaluated using various metrics that quantify the agreement between observed and simulated values. Two commonly used metrics in hydrology are the Nash-Sutcliffe Efficiency (NSE) and the Kling-Gupta Efficiency (KGE).
+
+Nash-Sutcliffe Efficiency (NSE) is defined as:
+
+$$NSE = 1 - \frac{\sum_{i=1}^{N} (Q_{obs,i} - Q_{sim,i})^2}{\sum_{i=1}^{N} (Q_{obs,i} - \overline{Q_{obs}})^2}$$
+
+Where:     
+- $Q_{obs,i}$ is the observed discharge at time step $i$.       
+- $Q_{sim,i}$ is the simulated discharge at time step $i$.   
+- $\overline{Q_{obs}}$ is the mean of the observed discharge.    
+- $N$ is the total number of observations.    
+
+Kling-Gupta Efficiency (KGE) is defined as:
+
+$$KGE = 1 - \sqrt{(r - 1)^2 + (\alpha - 1)^2 + (\beta - 1)^2}$$
+
+Where:      
+- $r$ is the linear correlation coefficient between observed and simulated discharges.    
+- $\alpha$ is the ratio of the standard deviation of simulated to observed discharges.    
+- $\beta$ is the ratio of the mean of simulated to observed discharges.    
+
+
+The calculated performance metrics for the LSTM model on the test dataset are as follows:   
+
+- Nash-Sutcliffe Efficiency (NSE): **`{python} float(np.round(nse_val, 3))`**  
+- Kling-Gupta Efficiency (KGE): **`{python} float(np.round(kge_val, 3))`**
+
+Higher values (closer to 1) indicate better agreement between simulated and observed flows.

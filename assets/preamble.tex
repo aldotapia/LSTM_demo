@@ -1,0 +1,9 @@
+\usepackage{eso-pic}
+\AtBeginDocument{\let\maketitle\relax} % suppress default title page
+\newcommand{\fullpagebg}[1]{%
+  \AddToShipoutPictureBG*{%
+    \AtPageLowerLeft{%
+      \includegraphics[width=\paperwidth,height=\paperheight]{#1}%
+    }%
+  }%
+}

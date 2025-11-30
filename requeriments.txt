@@ -1,0 +1,13 @@
+python ~= 3.12.12
+torch ~= 2.9.1
+keras ~= 3.12.0
+matplotlib ~= 3.10.7
+numpy ~= 2.3.5
+shiny ~= 1.5.0
+shinyswatch ~= 0.9.0
+pandas ~= 2.3.3
+tensorflow ~= 2.20.0
+scikit-learn ~= 1.7.2
+nbformat ~= 5.10.4
+nbclient ~= 0.10.2
+papermill ~= 2.6.0

@@ -1,0 +1,127 @@
+@import url("https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700&family=Fredoka:wght@400;500;600;700&display=swap");
+
+:root {
+  --sun: #ffd166;
+  --sky: #7dd3ff;
+  --ocean: #2b90ff;
+  --mint: #7df9c5;
+  --lime: #b7ff4a;
+  --orange: #ffb347;
+  --navy: #2552ff;
+  --teal: #00d8c6;
+}
+
+body {
+  font-family: "Fredoka", "Poppins", sans-serif;
+  font-size: 18px;
+  background: radial-gradient(circle at 15% 20%, #e9fffd 0%, #f1ffe0 40%, #e8f4ff 75%, #f8ffd6 100%);
+  color: #12212b;
+}
+
+.card {
+  margin-bottom: 18px;
+  min-height: 240px;
+  border: none;
+  border-radius: 20px;
+  box-shadow: 0 18px 35px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+  color: #0f1720;
+}
+
+.card-body {
+  padding: 22px;
+  background: rgba(255, 255, 255, 0.48);
+  backdrop-filter: blur(3px);
+}
+
+.card-header {
+  border: none;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #0f1720;
+  text-transform: uppercase;
+  padding: 14px 22px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.card:nth-of-type(1) {
+  background: linear-gradient(135deg, #fff3b0, var(--sun));
+}
+
+.card:nth-of-type(2) {
+  background: linear-gradient(135deg, #daf2ff, var(--sky));
+}
+
+.card:nth-of-type(3) {
+  background: linear-gradient(135deg, #d8fff2, var(--mint));
+}
+
+.card:nth-of-type(4) {
+  background: linear-gradient(135deg, #e1f0ff, var(--ocean));
+}
+
+.card:nth-of-type(5) {
+  background: linear-gradient(135deg, #fff3d6, var(--orange));
+}
+
+.card:nth-of-type(6) {
+  background: linear-gradient(135deg, #e7fff5, var(--teal));
+}
+
+.card:nth-of-type(7) {
+  background: linear-gradient(135deg, #f0ffe0, var(--lime));
+}
+
+.card:nth-of-type(8) {
+  background: linear-gradient(135deg, #e1f2ff, var(--navy));
+}
+
+.card:nth-of-type(9) {
+  background: linear-gradient(135deg, #e4f5ff, #9dd7ff);
+}
+
+.card:nth-of-type(10) {
+  background: linear-gradient(135deg, #fff0d8, #ffc77a);
+}
+
+.card:nth-of-type(11) {
+  background: linear-gradient(135deg, #e4ffef, #9ffacb);
+}
+
+.card:nth-of-type(12) {
+  background: linear-gradient(135deg, #e0f7ff, #8be8ff);
+}
+
+.card:nth-of-type(13) {
+  background: linear-gradient(135deg, #e8f3ff, #9fc5ff);
+}
+
+.card:nth-of-type(14) {
+  background: linear-gradient(135deg, #fff4dd, #ffd76a);
+}
+
+.btn {
+  font-size: 18px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  border: none;
+  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.18);
+  transition: transform 0.08s ease-out, box-shadow 0.12s ease-out;
+}
+
+.btn-success {
+  background: linear-gradient(135deg, #00f5a0, #00bfff);
+  color: #0c1222;
+}
+
+.btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 24px rgba(0, 0, 0, 0.24);
+}
+
+h2,
+h3,
+h4 {
+  font-family: "Baloo 2", "Fredoka", "Poppins", sans-serif;
+  font-weight: 700;
+}
