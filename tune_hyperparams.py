@@ -335,7 +335,7 @@ tuner.search(
 )
 
 # Get the best hyperparameters
-best_hps = tuner.get_best_hyperparameters(num_trials=73)[0]
+best_hps = tuner.get_best_hyperparameters(num_trials=1)[0]
 
 print("\nBest hyperparameters:")
 print(f"LSTM units: {best_hps.get('lstm_units')}")

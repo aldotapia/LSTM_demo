@@ -97,6 +97,13 @@ factor_reduce_lr = 0.5 # factor to reduce learning rate
 # Base features selection
 vars = ['dayl(s)', 'prcp(mm/day)', 'srad(W/m2)', 'swe(mm)', 'tmax(C)', 'tmin(C)', 'vp(Pa)']
 
+```
+
+```{python}
+#| echo: false
+#| message: false
+#| warning: false
+
 selected_features = []
 for i, char in enumerate(base_features_mask):
     if char == '1':
